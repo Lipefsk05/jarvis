@@ -129,6 +129,7 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(ReminderStore(self.path).pending(), [])
         self.assertTrue(self.path.with_suffix(".corrupt").exists())
 
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX file modes")
     def test_file_is_private(self):
         self.store.add("segredo", later(hours=1), NOW)
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)

@@ -1,9 +1,11 @@
 import asyncio
 import json
+import sys
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from jarvis import worker as w
 
@@ -110,6 +112,13 @@ class FindClaudeTest(unittest.TestCase):
             binary.write_text("#!/bin/sh\n")
             self.assertEqual(w.find_claude({"PATH": "/nonexistent"}, home=Path(home)), str(binary))
 
+    def test_finds_the_windows_binary(self):
+        with tempfile.TemporaryDirectory() as home:
+            binary = Path(home) / ".local" / "bin" / "claude.exe"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"")
+            self.assertEqual(w.find_claude({"PATH": "/nonexistent"}, home=Path(home)), str(binary))
+
     def test_last_resort_is_the_bare_name(self):
         with tempfile.TemporaryDirectory() as home:
             self.assertIn(w.find_claude({"PATH": "/nonexistent"}, home=Path(home)), ("claude", "/usr/local/bin/claude"))
@@ -121,11 +130,13 @@ class RunClaudeTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(outcome.ok)
 
     async def test_timeout_kills_the_process(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            fake = Path(tmp) / "claude"
-            fake.write_text("#!/bin/sh\nsleep 30\n")
-            fake.chmod(0o755)
-            outcome = await w.run_claude("oi", Path(tmp), 0.3, binary=str(fake))
+        spawn = asyncio.create_subprocess_exec
+
+        async def slow(*_args, **kwargs):
+            return await spawn(sys.executable, "-c", "import time; time.sleep(30)", **kwargs)
+
+        with mock.patch.object(w.asyncio, "create_subprocess_exec", slow):
+            outcome = await w.run_claude("oi", Path("."), 0.3, binary="claude")
         self.assertEqual(outcome.status, w.TIMEOUT)
 
 

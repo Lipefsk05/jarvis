@@ -146,7 +146,7 @@ Runner = Callable[..., Awaitable[Outcome]]  # (request, cwd, timeout) and, for d
 
 
 def find_claude(environ: dict | None = None, home: Path | None = None) -> str:
-    """Where the `claude` binary is. The bot started from the Windows tray has a short PATH without
+    """Where the `claude` binary is. The bot may be started with a short PATH without
     ~/.local/bin, so look there too; JARVIS_CLAUDE_BIN overrides everything."""
     environ = os.environ if environ is None else environ
     if environ.get("JARVIS_CLAUDE_BIN"):
@@ -154,7 +154,8 @@ def find_claude(environ: dict | None = None, home: Path | None = None) -> str:
     found = shutil.which("claude", path=environ.get("PATH"))
     if found:
         return found
-    for candidate in ((home or Path.home()) / ".local" / "bin" / "claude", Path("/usr/local/bin/claude")):
+    local = (home or Path.home()) / ".local" / "bin"
+    for candidate in (local / "claude.exe", local / "claude", Path("/usr/local/bin/claude")):
         if candidate.is_file():
             return str(candidate)
     return "claude"

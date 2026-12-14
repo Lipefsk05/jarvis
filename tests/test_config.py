@@ -52,16 +52,16 @@ class SettingsTest(unittest.TestCase):
     def test_calendars_are_off_by_default_and_the_key_lives_in_state(self):
         s = self.load({"JARVIS_STATE_DIR": "/tmp/st"})
         self.assertEqual(s.calendars, "")
-        self.assertEqual(str(s.google_credentials), "/tmp/st/google-service-account.json")
+        self.assertEqual(s.google_credentials, Path("/tmp/st/google-service-account.json"))
         s = self.load({"JARVIS_CALENDARS": " cafe=admin@cafelabs.net ", "JARVIS_GOOGLE_CREDENTIALS": "/tmp/k.json"})
-        self.assertEqual((s.calendars, str(s.google_credentials)), ("cafe=admin@cafelabs.net", "/tmp/k.json"))
+        self.assertEqual((s.calendars, s.google_credentials), ("cafe=admin@cafelabs.net", Path("/tmp/k.json")))
 
     def test_mind_dir_and_inbox_default(self):
         s = self.load({"JARVIS_MIND_DIR": "/tmp/somevault"})
-        self.assertEqual(str(s.mind_dir), "/tmp/somevault")
-        self.assertEqual(str(s.inbox_dir), "/tmp/somevault/inbox/jarvis")
+        self.assertEqual(s.mind_dir, Path("/tmp/somevault"))
+        self.assertEqual(s.inbox_dir, Path("/tmp/somevault/inbox/jarvis"))
         s = self.load({"JARVIS_MIND_DIR": "/tmp/somevault", "JARVIS_INBOX_DIR": "/tmp/elsewhere"})
-        self.assertEqual(str(s.inbox_dir), "/tmp/elsewhere")
+        self.assertEqual(s.inbox_dir, Path("/tmp/elsewhere"))
 
     def test_fallback_providers_parsing_and_validation(self):
         self.assertEqual(self.load({}).fallback_providers, ())
