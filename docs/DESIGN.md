@@ -15,7 +15,7 @@ Assistente pessoal com conversa por voz fluida (interrupção, humor seco com ti
       |                       wake word + VAD + STT, TTS, orb
       |                                | WebSocket local
       v                                v
- +------------------------------ NÚCLEO (WSL) ----------------------------+
+ +------------------------------ NÚCLEO (PC) ------------------------------+
  |  bot Telegram | agendador | roteador | caixa de saída                    |
  |  FALADOR (API): persona, humor, resposta imediata                        |
  |       | "isso é trabalho" -> fila                                        |
@@ -27,7 +27,7 @@ Assistente pessoal com conversa por voz fluida (interrupção, humor seco com ti
 - **Falador**: modelo rápido por API atrás de uma interface de provedor trocável, com uma **cadeia** (`JARVIS_TALKER_PROVIDER` e `JARVIS_TALKER_FALLBACK_PROVIDERS`). Hoje o principal é o Groq (`gpt-oss-120b`, raciocínio mínimo); `gemini` é reserva possível (o plano grátis pode usar o conteúdo enviado); `anthropic` (Haiku) entra se o dono quiser pagar. Cada provedor tem os próprios modelos e preços. Recebe persona + estado atual + últimos turnos + flag `humor_permitido`.
 - **Trabalhador**: Claude Code headless (`claude -p`, `--resume` só dentro da mesma tarefa). Roda em segundo plano; o Falador avisa quando termina.
 - **Cliente de voz**: Python no Windows (áudio nativo). Só captura/toca áudio e desenha a orb; a lógica fica no núcleo.
-- **Núcleo**: Python no WSL, ao lado do Claude Code e do vault. Canal é um **adaptador** (Telegram hoje; app próprio depois).
+- **Núcleo**: Python no Windows (saiu do WSL em 2026-12), ao lado do Claude Code e do vault. Canal é um **adaptador** (Telegram hoje; app próprio depois).
 
 ## Voz
 
@@ -77,7 +77,7 @@ Batimento por minuto e registro da lacuna; mensagens do Telegram ficam guardadas
 
 ## Estado da implementação (2026-10-12)
 
-Fase 1 (núcleo + Telegram) funcionando, 459 testes, rodando no notebook de casa vigiado pela bandeja do Windows (`tray/`). Trabalhador mínimo no ar desde 2026-10-19 (`worker.py`: `/pede` e `/pedidos`, `claude -p` só leitura, um job por vez, teto diário em `JARVIS_WORKER_DAILY_MAX`, entrega pela caixa de saída); ainda sem e-mail,  resposta em voz nem política de contexto completa. Módulos em `src/jarvis/`:
+Fase 1 (núcleo + Telegram) funcionando, 459 testes, rodando no notebook de casa vigiado pela bandeja do Windows (`tray/`; `python tray/install.py --autostart` cria o atalho de inicialização). Trabalhador mínimo no ar desde 2026-10-19 (`worker.py`: `/pede` e `/pedidos`, `claude -p` só leitura, um job por vez, teto diário em `JARVIS_WORKER_DAILY_MAX`, entrega pela caixa de saída); ainda sem e-mail,  resposta em voz nem política de contexto completa. Módulos em `src/jarvis/`:
 
 | Módulo | O quê |
 |---|---|

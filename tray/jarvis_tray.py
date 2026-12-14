@@ -1,37 +1,92 @@
-"""Windows tray app that starts, stops and watches the Jarvis bot running inside WSL.
+"""Windows tray app that starts, stops and watches the Jarvis bot.
 
-Runs with the Windows Python (PySide6). The bot writes its PID to state/jarvis.pid and its
-output to state/jarvis.log, both inside the WSL repo; this script only drives them via wsl.exe.
+Runs with a Windows Python that has PySide6; the bot itself runs with the repo's .venv. The tray writes the bot's PID to
+state/jarvis.pid and sends its output to state/jarvis.log.
 """
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
 import sys
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMenu, QPushButton, QSystemTrayIcon, QVBoxLayout, QWidget
 
-DISTRO = "Ubuntu"
-REPO = "/home/felip/projetos/jarvis"
-LOG_WIN = rf"\\wsl.localhost\{DISTRO}{REPO.replace('/', chr(92))}\state\jarvis.log"
+REPO = Path(__file__).resolve().parents[1]
+PYTHON = REPO / ".venv" / "Scripts" / "python.exe"
+STATE = REPO / "state"
+LOG = STATE / "jarvis.log"
+PID_FILE = STATE / "jarvis.pid"
 CHECK_EVERY_MS = 5000
 RESTART_DELAY_S = 5
 MAX_RESTARTS = 5  # per RESTART_WINDOW_S, then give up and stay red
 RESTART_WINDOW_S = 600
 MAX_LOG_BYTES = 1_000_000
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+STILL_ACTIVE = 259
 
-IS_ALIVE = 'grep -qs jarvis "/proc/$(cat state/jarvis.pid 2>/dev/null)/cmdline"'
-START = (
-    "mkdir -p state; "
-    f'[ -f state/jarvis.log ] && [ "$(stat -c %s state/jarvis.log)" -gt {MAX_LOG_BYTES} ] && mv -f state/jarvis.log state/jarvis.log.1; '
-    "echo $$ > state/jarvis.pid; exec .venv/bin/python -m jarvis >> state/jarvis.log 2>&1"
-)
-STOP = f'if {IS_ALIVE}; then kill "$(cat state/jarvis.pid)"; fi; rm -f state/jarvis.pid'
+
+def process_image(pid: int) -> str:
+    """Executable path of a running process, or '' when there is none with this PID."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ""
+    handle = wintypes.HANDLE(handle)
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != STILL_ACTIVE:
+            return ""
+        buffer = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buffer))
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return ""
+        return buffer.value
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def bot_pid() -> int | None:
+    """PID of the running bot. The image check keeps a reused PID from passing for the bot."""
+    try:
+        pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    image = process_image(pid)
+    return pid if image and os.path.normcase(image) == os.path.normcase(str(PYTHON)) else None
+
+
+def start_bot() -> None:
+    STATE.mkdir(exist_ok=True)
+    try:
+        if LOG.stat().st_size > MAX_LOG_BYTES:
+            os.replace(LOG, LOG.with_name("jarvis.log.1"))
+    except OSError:
+        pass  # no log yet, or someone has it open: keep appending
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
+    with open(LOG, "ab") as log:
+        try:
+            proc = subprocess.Popen([str(PYTHON), "-m", "jarvis"], cwd=REPO, env=env, creationflags=NO_WINDOW,
+                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        except OSError as exc:
+            log.write(f"tray: could not start the bot: {exc} (run `uv sync` in {REPO})\n".encode("utf-8"))
+            return
+    PID_FILE.write_text(str(proc.pid), encoding="utf-8")
+
+
+def stop_bot() -> None:
+    pid = bot_pid()
+    if pid is not None:  # /T: the venv python.exe is a launcher, the interpreter is its child
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], creationflags=NO_WINDOW, capture_output=True)
+    PID_FILE.unlink(missing_ok=True)
+
 
 GREEN, GRAY, RED = "#2ecc71", "#7f8c8d", "#e74c3c"
 
@@ -60,7 +115,6 @@ class Tray:
     def __init__(self, app: QApplication):
         self.app = app
         self.wanted = False  # the user wants the bot up; set by Start, cleared by Stop
-        self.launcher: subprocess.Popen | None = None
         self.restarts: list[float] = []
         self.gave_up = False
         self.alive = False
@@ -78,7 +132,7 @@ class Tray:
             menu.addAction(action)
         menu.addSeparator()
         log = QAction("Ver log")
-        log.triggered.connect(lambda: os.startfile(LOG_WIN))
+        log.triggered.connect(lambda: os.startfile(LOG))
         menu.addAction(log)
         quit_action = QAction("Sair (e parar o bot)")
         quit_action.triggered.connect(self.quit)
@@ -114,7 +168,7 @@ class Tray:
         layout.addLayout(row)
         row = QHBoxLayout()
         log = QPushButton("Ver log")
-        log.clicked.connect(lambda: os.startfile(LOG_WIN))
+        log.clicked.connect(lambda: os.startfile(LOG))
         quit_button = QPushButton("Sair (e parar o bot)")
         quit_button.clicked.connect(self.quit)
         row.addWidget(log)
@@ -134,12 +188,6 @@ class Tray:
             self.panel.raise_()
             self.panel.activateWindow()
 
-    def is_alive(self) -> bool:
-        try:
-            return wsl(IS_ALIVE).returncode == 0
-        except (subprocess.TimeoutExpired, OSError):
-            return self.alive
-
     def render(self) -> None:
         if self.alive:
             state, text = "on", "Jarvis no ar"
@@ -155,7 +203,7 @@ class Tray:
         self.panel_status.setText(text)
 
     def check(self) -> None:
-        self.alive = self.is_alive()
+        self.alive = bot_pid() is not None
         if self.alive:
             self.gave_up = False
         elif self.wanted and not self.gave_up:
@@ -174,8 +222,8 @@ class Tray:
         QTimer.singleShot(RESTART_DELAY_S * 1000, self.launch)
 
     def launch(self) -> None:
-        if self.wanted and not self.is_alive():
-            self.launcher = wsl(START, wait=False)
+        if self.wanted and bot_pid() is None:
+            start_bot()
 
     def start(self) -> None:
         self.wanted, self.gave_up = True, False
@@ -184,7 +232,7 @@ class Tray:
 
     def stop(self) -> None:
         self.wanted = False
-        wsl(STOP)
+        stop_bot()
         self.check()
 
     def restart(self) -> None:
@@ -194,7 +242,7 @@ class Tray:
     def quit(self) -> None:
         self.wanted = False
         self.timer.stop()
-        wsl(STOP)
+        stop_bot()
         self.tray.hide()
         self.app.quit()
 
